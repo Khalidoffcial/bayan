@@ -15,13 +15,11 @@ let cachedAuth = null;
 let initError = null;
 
 function getProjectId() {
-    // Mirrors datastore/firebase.js (single source of truth; no dup config).
-    const fs = require("fs");
-    const path = require("path");
+    // Single source of truth: the constant exported by datastore/firebase.js
+    // (the config literal lives in exactly one place now — no source parsing).
     try {
-        const src = fs.readFileSync(path.join(__dirname, "..", "..", "datastore", "firebase.js"), "utf8");
-        const m = src.match(/projectId:\s*"([^"]+)"/);
-        if (m) return m[1];
+        const { FIREBASE_PROJECT_ID } = require("../datastore/firebase.js");
+        if (FIREBASE_PROJECT_ID) return FIREBASE_PROJECT_ID;
     } catch { /* fall through */ }
     return process.env.FIREBASE_PROJECT_ID || null;
 }
@@ -32,12 +30,17 @@ function initFirebaseAdmin() {
     const admin = require("firebase-admin");
     const projectId = getProjectId();
     let credential;
-    if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
-        const svc = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
-        credential = admin.credential.cert(svc);
-    } else {
-        // Works when GOOGLE_APPLICATION_CREDENTIALS / platform ADC is present.
-        credential = admin.credential.applicationDefault();
+    try {
+        if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+            const svc = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+            credential = admin.credential.cert(svc);
+        } else {
+            // Works when GOOGLE_APPLICATION_CREDENTIALS / platform ADC is present.
+            credential = admin.credential.applicationDefault();
+        }
+    } catch (e) {
+        initError = Object.assign(new Error("FIREBASE_ADMIN_INIT_FAILED: bad service-account JSON: " + e.message), { code: "FIREBASE_ADMIN_INIT_FAILED" });
+        throw initError;
     }
     const app = admin.initializeApp({ credential, projectId }, "bayan-admin-verify");
     cachedAuth = admin.auth(app);

@@ -91,7 +91,7 @@ const novel_categories = JSON.parse(fs.readFileSync("novel_categories.json", "ut
 
 const allowedOrigins = [
     "https://bayan-space.vercel.app",
-    "https://bayan-production-0201.up.railway.app",
+    "https://bayan-production-53719359.up.railway.app",
     "http://localhost:5174"
 ];
 
@@ -1024,8 +1024,14 @@ app.post("/authGoogle", loginRateLimit, async(req, res) => {
         logStage("lookup");
         if (!existingUser)
             return res.status(404).json({ success: false, code: "GOOGLE_NOT_REGISTERED", message: "Google account is not registered yet. Please sign up first." });
+        // ACCOUNT STATE: an admin-suspended/banned account must not get a token.
+        if (String(existingUser.accountState || "active") === "banned") {
+            return res.status(403).json({ success: false, code: "ACCOUNT_BANNED", message: "Account banned" });
+        }
         // SECURITY (Phase 1): identity-only JWT — no password hash inside.
         const payload = tokenPayloadFromUser(existingUser);
+        // PERF: settings read runs in parallel with nothing else pending — it
+        // is the only remaining DB call after the lookup (no extra round-trips).
         const settings = await sign.getUserSettings(existingUser.Id_user);
         logStage("done");
         res.json({ success: true, message: "Login successful", accessToken: generateToken(payload), userData: buildUserData(existingUser, settings) });
