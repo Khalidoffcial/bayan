@@ -3458,6 +3458,39 @@ process.on("unhandledRejection", (reason) => {
 });
 
 // ======================================================
+// STARTUP SELF-CHECK — auth datastore reachability.
+//
+// Why: the ONLY way signup/login can fail is a datastore that the server is
+// not authorized to read. That used to happen silently (client-SDK fallback →
+// PERMISSION_DENIED on every call). This probe runs once, ~2s after listen so
+// it never delays startup and never blocks any request, and it prints one
+// unambiguous line that tells the operator exactly what to fix:
+//
+//   [auth-db] OK — profile store reachable (admin channel)
+//   [auth-db] FATAL — user DB unreachable: permission_denied …
+//
+// It reads ONLY the username_index root (a tiny node) — no user data leaves.
+// ======================================================
+function authDatastoreSelfCheck() {
+    const { ADMIN_DB_ACTIVE } = require("./datastore/firebase");
+    const probe = get(ref(db, "username_index"));
+    return probe
+        .then(() => {
+            console.log(`[auth-db] OK — profile store reachable (admin channel: ${ADMIN_DB_ACTIVE ? "YES" : "NO"})`);
+        })
+        .catch((err) => {
+            console.error(
+                "[auth-db] FATAL — user DB unreachable.",
+                "code=" + (err.code || err.message),
+                "| admin channel:" + (ADMIN_DB_ACTIVE ? "enabled" : "DISABLED (no service account)"),
+                "| fix:" + (ADMIN_DB_ACTIVE
+                    ? "verify the service-account has Realtime Database access on chatweb-2e06a"
+                    : "set FIREBASE_SERVICE_ACCOUNT_JSON on Railway (service account for chatweb-2e06a)")
+            );
+        });
+}
+
+// ======================================================
 // START SERVER
 // ======================================================
 
@@ -3465,6 +3498,8 @@ httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`ÃƒÂ¢Ã…â€œÃ¢â‚¬Â¦ Unified Server running on port ${PORT}`);
     console.log(`   REST API  ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ http://localhost:${PORT}`);
     console.log(`   Socket.IO ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ ws://localhost:${PORT}`);
+    // Deferred so it can never slow down the listen callback or /health.
+    setTimeout(() => { authDatastoreSelfCheck(); }, 2000);
 });
 
 // ======================================================

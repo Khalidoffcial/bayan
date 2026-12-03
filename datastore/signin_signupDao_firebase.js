@@ -327,21 +327,48 @@ async function find_ContentUser_byID(type,idUser) {
     }
 }
 
+/**
+ * Look up a profile by email.
+ *
+ * NOTE: RTDB's `orderByChild('email').equalTo()` requires an `.indexOn` rule on
+ * that child. If the rule is missing Firebase rejects the query with
+ * "Index not defined" (and, before the Admin channel existed, it surfaced as
+ * PERMISSION_DENIED). We therefore try the indexed query first and fall back to
+ * one full-profile scan, so a missing index can never break signup/login.
+ * Emails are normalized (trim + lowercase) so existing mixed-case rows match.
+ */
 async function findbyEmail(email) {
+    const target = String(email || "").trim().toLowerCase();
     try {
-        const userQuery = query(ref(db, "user_data/Profile"), orderByChild('email'), equalTo(email));
+        const userQuery = query(ref(db, "user_data/Profile"), orderByChild('email'), equalTo(target));
         const snapshot = await get(userQuery);
-
-        if (snapshot.exists()) {
-            return userData = Object.values(snapshot.val())[0];
-        } else {
-            return false;
-        }
+        if (snapshot.exists()) return Object.values(snapshot.val())[0];
     } catch (error) {
-        console.error("this err4" + error)
-        throw error;
+        // Query rejected (missing index / rules). Fall through to the scan.
+        console.warn("findbyEmail: indexed query failed, scanning profiles:", error.code || error.message);
     }
-};
+    return scanProfileByEmail(target);
+}
+
+/**
+ * Full-profile scan fallback — correct, just slower.
+ *
+ * IMPORTANT: a QUERY rejection (missing `.indexOn` / rules) is recoverable by
+ * scanning, but an access failure during the scan itself is NOT: returning
+ * `false` there would tell /signup "this email is free" during a database
+ * outage and create a duplicate account. Those errors must propagate so the
+ * route maps them to 503 SERVICE_UNAVAILABLE.
+ */
+async function scanProfileByEmail(target) {
+    const all = await get(ref(db, "user_data/Profile")); // may throw → caller maps 503
+    if (!all || !all.exists()) return false;
+    const rows = all.val() || {};
+    for (const row of Object.values(rows)) {
+        if (!row || typeof row !== "object") continue;
+        if (String(row.email || "").trim().toLowerCase() === target) return row;
+    }
+    return false;
+}
 
 async function findUserByEmailAndUid(email, uid) {
     try {
