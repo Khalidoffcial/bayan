@@ -242,6 +242,12 @@ export const useAuthForm = (type = "login") => {
     setConfirmPassword,
     rememberMe,
     setRememberMe,
+    // Verified Google identity captured by handleGoogleAuth (signup step 1 /
+    // login → signup hand-off). The signup form renders it as confirmation and
+    // handleSignup sends it as the account email. Read-only for the form — it
+    // must only ever be set from a real Firebase popup result.
+    emailGoogle,
+    uidGoogle,
     showPasswordError,
     showConfirmError,
     errorMsg,

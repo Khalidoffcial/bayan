@@ -18,6 +18,7 @@ export const SignupForm = () => {
     setConfirmPassword,
     rememberMe,
     setRememberMe,
+    emailGoogle,
     showPasswordError,
     showConfirmError,
     errorMsg,
