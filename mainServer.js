@@ -895,25 +895,38 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 app.post("/signup", signupRateLimit, async(req, res) => {
     const t0 = Date.now();
-    const logStage = (stage) => console.log(`[timing] signup stage=${stage} ms=${Date.now() - t0}`);
+    // Tracked so the catch block can say WHICH dependency failed without
+    // guessing (the timing logs already use the same stage names).
+    let lastStage = "validate";
+    const logStage = (stage) => { lastStage = stage; console.log(`[timing] signup stage=${stage} ms=${Date.now() - t0}`); };
     try {
         const { fullName, username, email, uid, password } = req.body || {};
 
         // ── 1. Validation (backend re-validates everything) ──
         if (!fullName || typeof fullName !== "string" || !fullName.trim())
-            return res.status(400).json({ success: false, code: "VALIDATION_ERROR", message: "Please enter your full name" });
+            return res.status(400).json({ success: false, code: "VALIDATION_ERROR", field: "fullName", message: "Please enter your full name" });
         if (fullName.trim().length > 80)
-            return res.status(400).json({ success: false, code: "VALIDATION_ERROR", message: "Full name is too long" });
+            return res.status(400).json({ success: false, code: "VALIDATION_ERROR", field: "fullName", message: "Full name is too long" });
         if (!password || typeof password !== "string")
-            return res.status(400).json({ success: false, code: "VALIDATION_ERROR", message: "Please enter a password" });
+            return res.status(400).json({ success: false, code: "VALIDATION_ERROR", field: "password", message: "Please enter a password" });
         if (password.length < 8 || password.length > 128 || !/[A-Z]/.test(password))
-            return res.status(400).json({ success: false, code: "VALIDATION_ERROR", message: "Password must be 8-128 characters and contain an uppercase letter" });
+            return res.status(400).json({ success: false, code: "VALIDATION_ERROR", field: "password", message: "Password must be 8-128 characters and contain an uppercase letter" });
         if (!email || !EMAIL_RE.test(String(email)))
-            return res.status(400).json({ success: false, code: "VALIDATION_ERROR", message: "Please enter a valid email address" });
+            return res.status(400).json({ success: false, code: "VALIDATION_ERROR", field: "email", message: "Please enter a valid email address" });
 
         const norm = usernameService.normalizeUsername(username || "");
-        if (!norm.ok)
-            return res.status(400).json({ success: false, code: "VALIDATION_ERROR", message: norm.error });
+        if (!norm.ok) {
+            // The generic USERNAME_INVALID_MSG is fine for humans, but the
+            // frontend needs to distinguish "username rejected" from "your email
+            // or password is wrong". `field` + `code` give it a deterministic
+            // hook without weakening any rule.
+            return res.status(400).json({
+                success: false,
+                code: "VALIDATION_ERROR",
+                field: "username",
+                message: norm.error,
+            });
+        }
         const usernameKey = norm.key;
         const emailNorm = String(email).trim().toLowerCase();
         logStage("validated");
@@ -976,9 +989,13 @@ app.post("/signup", signupRateLimit, async(req, res) => {
             userData: buildUserData(user, user.settings),
         });
     } catch (err) {
-        console.error("Signup error:", err.message);
+        const stage = lastStage;
+        console.error(`Signup error at stage=${stage}:`, err.code || "", err.message);
         if (isDbAccessError(err)) {
-            return res.status(503).json({ success: false, code: "SERVICE_UNAVAILABLE", message: "Temporary server issue, please try again" });
+            // OBSERVABILITY: the frontend message stays generic (no internals),
+            // but the server log and the `stage` field tell operators exactly
+            // which dependency failed (emailCheck | usernameReserve | profileWrite).
+            return res.status(503).json({ success: false, code: "SERVICE_UNAVAILABLE", message: "Temporary server issue, please try again", stage });
         }
         res.status(500).json({ success: false, code: "INTERNAL", message: "Internal server error" });
     }
@@ -2586,9 +2603,12 @@ app.put(
 
 // ÃƒËœÃ‚Â§Ãƒâ„¢Ã¢â‚¬Å¾ÃƒËœÃ‚Â£Ãƒâ„¢Ã†â€™ÃƒËœÃ‚Â«ÃƒËœÃ‚Â± ÃƒËœÃ‚ÂªÃƒËœÃ‚Â´ÃƒËœÃ‚ÂºÃƒâ„¢Ã…Â Ãƒâ„¢Ã¢â‚¬Å¾Ãƒâ„¢Ã¢â‚¬Â¹ÃƒËœÃ‚Â§ ÃƒËœÃ‚Â¹Ãƒâ„¢Ã¢â‚¬Å¾Ãƒâ„¢Ã¢â‚¬Â° ÃƒËœÃ‚Â§Ãƒâ„¢Ã¢â‚¬Å¾Ãƒâ„¢Ã¢â‚¬Â¦Ãƒâ„¢Ã¢â‚¬Â ÃƒËœÃ‚ÂµÃƒËœÃ‚Â© (ÃƒËœÃ‚Â¹ÃƒËœÃ‚Â§Ãƒâ„¢Ã¢â‚¬Â¦) ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â ÃƒËœÃ‚ÂªÃƒËœÃ‚Â¬Ãƒâ„¢Ã¢â‚¬Â¦Ãƒâ„¢Ã…Â ÃƒËœÃ‚Â¹ Ãƒâ„¢Ã¢â‚¬Â¦Ãƒâ„¢Ã¢â‚¬Â  ÃƒËœÃ‚Â³ÃƒËœÃ‚Â¬Ãƒâ„¢Ã¢â‚¬Å¾ ÃƒËœÃ‚Â§Ãƒâ„¢Ã¢â‚¬Å¾ÃƒËœÃ‚Â§ÃƒËœÃ‚Â³ÃƒËœÃ‚ÂªÃƒâ„¢Ã¢â‚¬Â¦ÃƒËœÃ‚Â§ÃƒËœÃ‚Â¹ Ãƒâ„¢Ã¢â‚¬Å¾Ãƒâ„¢Ã†â€™Ãƒâ„¢Ã¢â‚¬Å¾ ÃƒËœÃ‚Â§Ãƒâ„¢Ã¢â‚¬Å¾Ãƒâ„¢Ã¢â‚¬Â¦ÃƒËœÃ‚Â³ÃƒËœÃ‚ÂªÃƒËœÃ‚Â®ÃƒËœÃ‚Â¯Ãƒâ„¢Ã¢â‚¬Â¦Ãƒâ„¢Ã…Â Ãƒâ„¢Ã¢â‚¬Â 
 // ÃƒËœÃ‚Â¨ÃƒËœÃ‚Â¯Ãƒâ„¢Ã‹â€ Ãƒâ„¢Ã¢â‚¬Â  ÃƒËœÃ‚Â£Ãƒâ„¢Ã…Â  ÃƒËœÃ‚Â¨Ãƒâ„¢Ã…Â ÃƒËœÃ‚Â§Ãƒâ„¢Ã¢â‚¬Â ÃƒËœÃ‚Â§ÃƒËœÃ‚Âª ÃƒËœÃ‚Â´ÃƒËœÃ‚Â®ÃƒËœÃ‚ÂµÃƒâ„¢Ã…Â ÃƒËœÃ‚Â©: Ãƒâ„¢Ã‚ÂÃƒâ„¢Ã¢â‚¬Å¡ÃƒËœÃ‚Â· ÃƒËœÃ‚Â¹ÃƒËœÃ‚Â¯ÃƒËœÃ‚Â¯ Ãƒâ„¢Ã¢â‚¬Â¦ÃƒËœÃ‚Â±ÃƒËœÃ‚Â§ÃƒËœÃ‚Âª ÃƒËœÃ‚Â§Ãƒâ„¢Ã¢â‚¬Å¾ÃƒËœÃ‚Â§ÃƒËœÃ‚Â³ÃƒËœÃ‚ÂªÃƒâ„¢Ã¢â‚¬Â¦ÃƒËœÃ‚Â§ÃƒËœÃ‚Â¹ Ãƒâ„¢Ã¢â‚¬Å¾Ãƒâ„¢Ã†â€™Ãƒâ„¢Ã¢â‚¬Å¾ Ãƒâ„¢Ã¢â‚¬Â¦Ãƒâ„¢Ã¢â‚¬Å¡ÃƒËœÃ‚Â·ÃƒËœÃ‚Â¹
+// الأكثر تشغيلًا على المنصة (عام) — تجميع من سجل الاستماع لكل المستخدمين
+// بدون أي بيانات شخصية: فقط track + عدد مرات التشغيل. صفحة Audio Hub تجلبه
+// قبل تسجيل الدخول أيضًا، لذلك هذا المسار عام للقراءة فقط. كل عمليات الحفظ
+// (/audio-hub/library PUT) تبقى محمية بـ requireUser — لا شيء شخصي هنا.
 app.get(
     "/audio-hub/trending",
-    requireUser,
     async(req, res) => {
         try {
             const cached = await cacheGet("audiohub:trending");
@@ -2597,8 +2617,6 @@ app.get(
             // Datastore access failure (rules/network outage) — an external store
             // being down must NEVER crash this endpoint. Frontend contract:
             // { status: "ok", items: [...] } with an empty array as the empty state.
-            if (req.dbDegraded) return res.json({ status: "ok", items: [], degraded: true });
-
             let snap;
             try {
                 snap = await get(ref(db, AUDIOHUB_ROOT));
