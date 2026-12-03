@@ -175,10 +175,17 @@ export const useAuthForm = (type = "login") => {
           }
         }
       } else {
-        const { apiData } = await signInWithGoogle();
+        // LOGIN flow: also cache the verified Google identity so a returning
+        // Google user whose account is not yet registered can be routed to the
+        // signup form with email/uid pre-filled (no second popup, no re-login).
+        const { user, apiData } = await signInWithGoogle();
         if (apiData?.accessToken) {
           storeSession(apiData.accessToken, apiData.userData, rememberMe);
           navigate("/");
+        } else if (user && apiData?.code === "GOOGLE_NOT_REGISTERED") {
+          setEmailGoogle(user.email || "");
+          setUidGoogle(user.uid || "");
+          if (!fullName && user.displayName) setFullName(user.displayName);
         }
       }
     } catch (err) {
