@@ -3,7 +3,7 @@
 //   - unset (Vercel/production build)       → the Railway production URL
 // A dev bundle can therefore never ship pointing at production, and a
 // production build never points at localhost (the fallback is prod).
-const PROD_API_BASE_URL = 'https://bayan-production-0201.up.railway.app';
+const PROD_API_BASE_URL = 'https://bayan-production-53719359.up.railway.app';
 const DEV_API_BASE_URL = 'http://localhost:4000';
 
 export const API_BASE_URL =
