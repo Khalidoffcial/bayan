@@ -17,6 +17,9 @@ import cookie from "../../../utils/cookies";
  */
 const AUTH_ERRORS_AR = {
   VALIDATION_ERROR: "تحقق من صحة البيانات المدخلة.",
+  USERNAME_INVALID: "اسم المستخدم غير صالح: استخدم 3–30 حرفًا (عربي أو إنجليزي)، أرقامًا، نقطة أو شرطة سفلية، بدون مسافات.",
+  EMAIL_INVALID: "البريد الإلكتروني غير صالح.",
+  PASSWORD_INVALID: "كلمة المرور يجب أن تكون 8–128 حرفًا وتحتوي حرفًا كبيرًا واحدًا على الأقل.",
   EMAIL_TAKEN: "هذا البريد الإلكتروني مسجل مسبقًا.",
   USERNAME_TAKEN: "اسم المستخدم محجوز مسبقًا، اختر اسمًا آخر.",
   INVALID_CREDENTIALS: "بيانات الدخول غير صحيحة. حاول مجددًا.",
@@ -32,6 +35,18 @@ const AUTH_ERRORS_AR = {
 const msgFor = (err) => {
   if (err?.code === "ECONNABORTED") return AUTH_ERRORS_AR.TIMEOUT;
   if (!err?.response) return AUTH_ERRORS_AR.NETWORK;
+  // A 400 that tells us WHICH field failed is far more useful than
+  // "check your input": the server sets { field, message }.
+  const data = err.response.data || {};
+  if (data.code === "VALIDATION_ERROR" && data.field === "username") {
+    return `${AUTH_ERRORS_AR.USERNAME_INVALID}${data.message ? ` (${data.message})` : ""}`;
+  }
+  if (data.code === "VALIDATION_ERROR" && data.field === "email") {
+    return AUTH_ERRORS_AR.EMAIL_INVALID;
+  }
+  if (data.code === "VALIDATION_ERROR" && data.field === "password") {
+    return AUTH_ERRORS_AR.PASSWORD_INVALID;
+  }
   return AUTH_ERRORS_AR[authErrorCode(err)] || AUTH_ERRORS_AR.INTERNAL;
 };
 
@@ -166,30 +181,47 @@ export const useAuthForm = (type = "login") => {
     setErrorMsg("");
     try {
       if (type === "signup") {
-        const { user, idToken } = await getGoogleFirebaseUser();
-        if (user) {
-          setEmailGoogle(user.email || "");
-          setUidGoogle(user.uid || "");
-          if (!fullName && user.displayName) {
-            setFullName(user.displayName);
+        if (!emailGoogle) {
+          // STEP 1 of the Google-upfront signup: verify the Google identity and
+          // park it on the form. No backend call, no account creation yet.
+          const { user } = await getGoogleFirebaseUser();
+          if (user) {
+            setEmailGoogle(user.email || "");
+            setUidGoogle(user.uid || "");
+            if (!fullName && user.displayName) {
+              setFullName(user.displayName);
+            }
           }
+          return;
         }
-      } else {
-        // LOGIN flow: also cache the verified Google identity so a returning
-        // Google user whose account is not yet registered can be routed to the
-        // signup form with email/uid pre-filled (no second popup, no re-login).
-        const { user, apiData } = await signInWithGoogle();
+        // STEP 2: an account already exists for the verified Google email →
+        // sign in instead of asking the user to invent a password. This is the
+        // RETURNING-GOOGLE-USER path; /authGoogle only matches on the verified
+        // (email, uid) pair, so it can never hand over someone else's account.
+        const { apiData } = await signInWithGoogle();
         if (apiData?.accessToken) {
           storeSession(apiData.accessToken, apiData.userData, rememberMe);
           navigate("/");
-        } else if (user && apiData?.code === "GOOGLE_NOT_REGISTERED") {
-          setEmailGoogle(user.email || "");
-          setUidGoogle(user.uid || "");
-          if (!fullName && user.displayName) setFullName(user.displayName);
         }
+        // GOOGLE_NOT_REGISTERED here is expected and silent: it means the email
+        // is genuinely new, so the user continues with the signup form below.
+        return;
+      }
+
+      // LOGIN flow: also cache the verified Google identity so a returning
+      // Google user whose account is not yet registered can be routed to the
+      // signup form with email/uid pre-filled (no second popup, no re-login).
+      const { user, apiData } = await signInWithGoogle();
+      if (apiData?.accessToken) {
+        storeSession(apiData.accessToken, apiData.userData, rememberMe);
+        navigate("/");
+      } else if (user && apiData?.code === "GOOGLE_NOT_REGISTERED") {
+        setEmailGoogle(user.email || "");
+        setUidGoogle(user.uid || "");
+        if (!fullName && user.displayName) setFullName(user.displayName);
       }
     } catch (err) {
-      if (err?.code === "auth/popup-closed-by-user") {
+      if (err?.code === "auth/popup-closed-by-user" || err?.code === "auth/cancelled-popup-request") {
         return;
       }
       console.error("Google Auth error:", authErrorCode(err) || err.message);
@@ -197,7 +229,7 @@ export const useAuthForm = (type = "login") => {
     } finally {
       setLoading(false);
     }
-  }, [type, fullName, rememberMe, navigate, loading]);
+  }, [type, fullName, emailGoogle, rememberMe, navigate, loading]);
 
   return {
     fullName,

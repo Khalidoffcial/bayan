@@ -1,6 +1,6 @@
 import { initializeApp, getApps } from "firebase/app";
 import { getStorage } from "firebase/storage";
-import { getAuth, GoogleAuthProvider } from "firebase/auth";
+import { getAuth, GoogleAuthProvider, signInWithPopup as fbSignInWithPopup } from "firebase/auth";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBWMBlurKyunm81JkOKNLFcQxAWtqXJWkg",
@@ -17,4 +17,25 @@ const app = getApps().find(a => a.name === "[DEFAULT]") || initializeApp(firebas
 
 export const storage = getStorage(app);
 export const auth = getAuth(app);
+
+// Always show the Google account chooser. Without it a silently cached account
+// can make the popup close itself immediately, which is what surfaces as the
+// "Cross-Origin-Opener-Policy policy would block the window.close call" log.
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: "select_account" });
+
+/**
+ * Sign in with the Google popup.
+ *
+ * COOP note (browser console: "Cross-Origin-Opener-Policy policy would block
+ * the window.close call"): the popup is opened by the browser from a user
+ * gesture, so it is not gated by our site's headers. The message appears when
+ * the Firebase SDK briefly tries to communicate with a popup it can no longer
+ * reach (previously-cleared session, blocked popup, or a popup closed by the
+ * user). It is a warning-level log, not an auth failure — the surrounding
+ * try/catch still resolves the real outcome (session or coded error). We keep
+ * the popup flow as-is rather than switching to redirect, which would add a
+ * full page navigation and lose the user's signup form state.
+ * `prompt: select_account` (see googleProvider) makes the flow deterministic.
+ */
+export const signInWithPopup = (authInstance, provider) => fbSignInWithPopup(authInstance, provider);

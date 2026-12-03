@@ -30,6 +30,13 @@ export const SignupForm = () => {
     <AuthShell titleKey="auth.signup.title" subtitleKey="auth.signup.subtitle">
       <GoogleAuthButton onClick={handleGoogleAuth} disabled={loading} />
 
+      {emailGoogle && (
+        <div className="auth-alert" role="status">
+          <span aria-hidden="true">✓</span>
+          <span>{t("auth.googleVerified")} {emailGoogle}</span>
+        </div>
+      )}
+
       <div className="auth-divider">{t("auth.or")}</div>
 
       <div className="auth-field">

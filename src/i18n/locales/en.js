@@ -92,6 +92,7 @@ const en = {
   "auth.or": "or",
   "auth.googleCta": "Continue with Google",
   "auth.loginCta": "Sign in",
+  "auth.googleVerified": "Google email verified:",
   "auth.signupCta": "Create account",
   "auth.signingIn": "Signing in…",
   "auth.signingUp": "Creating account…",

@@ -124,6 +124,7 @@ const ar = {
   "auth.or": "أو",
   "auth.googleCta": "كمّل بحساب جوجل",
   "auth.loginCta": "تسجيل الدخول",
+  "auth.googleVerified": "تم التحقق من بريد جوجل:",
   "auth.signupCta": "إنشاء الحساب",
   "auth.signingIn": "بنسجل دخولك…",
   "auth.signingUp": "بننشئ حسابك…",
