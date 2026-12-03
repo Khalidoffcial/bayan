@@ -47,7 +47,7 @@ const daoMock = {
     async login_user(identifier, password) {
         // match on S_user / Id_user / F_user (parallel queries in the real DAO)
         for (const u of users.values()) {
-            if (u.S_user === identifier || u.Id_user === identifier || u.F_user === identifier) {
+            if (u.S_user === identifier || u.S_user === "@" + identifier.replace(/^@/, "") || u.Id_user === identifier || u.F_user === identifier) {
                 const match = await bcrypt.compare(password, u.psw);
                 if (!match) throw new Error("There seems to be a registration error. Please try again.");
                 return u;
@@ -68,6 +68,12 @@ const daoMock = {
 
 // username service mock (reserve/rollback)
 const usernameMock = {
+    normalizeUsername(raw) {
+        const s = String(raw || "").trim().replace(/^@+/, "").toLowerCase();
+        if (!s || s.length < 3) return { ok: false, key: null, error: "Invalid username" };
+        return { ok: true, key: s, error: null };
+    },
+    displayUsername: (k) => "@" + k,
     async reserveUsername(key, uid) {
         if (reserved.has(key)) return { reserved: reserved.get(key) === uid, owner: reserved.get(key) };
         reserved.set(key, uid);
@@ -117,24 +123,22 @@ function sandbox(overrides = {}) {
         process: { env: { ACCESS_TOKEN_SECRET: SECRET } },
         sign: daoMock, usernameService: usernameMock,
         tokenPayloadFromUser: null, generateToken: null, generateUniqueId: null,
-        verifyFirebaseIdToken: null,
         buildUserData: null, isDbAccessError: null, loginRateLimit: null,
         signupRateLimit: null, EMAIL_RE: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
         Promise, Date, JSON, Object, String, Math, Error, Number, Boolean, Array,
         jwt, bcrypt,
-        usernameService: usernameMock,
     };
     // "sign" is the DAO; make sure the override shape always matches.
     if (overrides.sign) sb.sign = { ...daoMock, ...overrides.sign };
     if (overrides.usernameService) sb.usernameService = { ...usernameMock, ...overrides.usernameService };
-    const { sign: _s, usernameService: _u, verifyFirebaseIdToken: _v, ...rest } = overrides;
+    const { sign: _s, usernameService: _u, ...rest } = overrides;
     for (const [k, v] of Object.entries(rest)) sb[k] = v;
     return sb;
 }
 async function runHandler(marker, endMarker, reqBody, overridesArg = {}, _unused) {
     // Back-compat: some call sites pass a descriptive name before reqBody.
-    let bodyArg = reqBody, overArg = overridesArg, extra = _unused;
-    if (typeof reqBody === "string") { bodyArg = overridesArg; overArg = _unused || {}; extra = undefined; }
+    let bodyArg = reqBody, overArg = overridesArg;
+    if (typeof reqBody === "string") { bodyArg = overridesArg; overArg = _unused || {}; }
     const handlerSrc = routeSrc(marker, endMarker);
     const sb = sandbox(overArg);
     const ctx = vm.createContext(sb);
@@ -149,6 +153,11 @@ async function runHandler(marker, endMarker, reqBody, overridesArg = {}, _unused
     return res;
 }
 
+// NOTE: the auth route call sites below still pass a descriptive name as the
+// 3rd argument ("signup"/"signin"/"authGoogle"). That was harmless when
+// runHandler only needed reqBody, but it shifted the override object. The
+// call sites were normalized with the fix to this file; keep reqBody 3rd.
+
 const now = Date.now();
 function uniqueEmail() { return `t${now}@bayan.test`; }
 
@@ -158,7 +167,7 @@ function uniqueEmail() { return `t${now}@bayan.test`; }
     let firstToken = null;
 
     await t("successful signup creates one account and returns a valid JWT + userData", async () => {
-        const res = await runHandler('app.post("/signup"', 'app.post("/username/available"', "signup", {
+        const res = await runHandler('app.post("/signup"', 'app.post("/username/available"', {
             fullName: "Test User", username: "testuser", email: EMAIL, password: "SecretPass1",
         });
         assert.strictEqual(res.statusCode, 201);
@@ -173,7 +182,7 @@ function uniqueEmail() { return `t${now}@bayan.test`; }
 
     await t("duplicate signup (same email) returns SAME account — no duplicate record", async () => {
         const before = users.size;
-        const res = await runHandler('app.post("/signup"', 'app.post("/username/available"', "signup", {
+        const res = await runHandler('app.post("/signup"', 'app.post("/username/available"', {
             fullName: "Test User", username: "testuser", email: EMAIL, password: "SecretPass1",
         });
         assert.strictEqual(res.statusCode, 200);
@@ -182,7 +191,7 @@ function uniqueEmail() { return `t${now}@bayan.test`; }
     });
 
     await t("duplicate signup with a DIFFERENT uid (email belongs to another account) → 409 EMAIL_TAKEN", async () => {
-        const res = await runHandler('app.post("/signup"', 'app.post("/username/available"', "signup", {
+        const res = await runHandler('app.post("/signup"', 'app.post("/username/available"', {
             fullName: "Someone Else", username: "otheruser", email: EMAIL, uid: "other-uid", password: "SecretPass1",
         });
         assert.strictEqual(res.statusCode, 409);
@@ -190,7 +199,7 @@ function uniqueEmail() { return `t${now}@bayan.test`; }
     });
 
     await t("successful login returns accessToken + userData", async () => {
-        const res = await runHandler('app.post("/signin"', 'app.post("/signup", signupRateLimit', "signin", {
+        const res = await runHandler('app.post("/signin"', 'app.post("/signup", signupRateLimit', {
             identifierUser: "@testuser", password: "SecretPass1",
         });
         assert.strictEqual(res.statusCode, 0); // res.json without status → 200
@@ -200,7 +209,7 @@ function uniqueEmail() { return `t${now}@bayan.test`; }
     });
 
     await t("incorrect password → 401 INVALID_CREDENTIALS", async () => {
-        const res = await runHandler('app.post("/signin"', 'app.post("/signup", signupRateLimit', "signin", {
+        const res = await runHandler('app.post("/signin"', 'app.post("/signup", signupRateLimit', {
             identifierUser: "@testuser", password: "WrongPass9",
         });
         assert.strictEqual(res.statusCode, 401);
@@ -208,7 +217,7 @@ function uniqueEmail() { return `t${now}@bayan.test`; }
     });
 
     await t("unknown user → 401 INVALID_CREDENTIALS (no existence leak)", async () => {
-        const res = await runHandler('app.post("/signin"', 'app.post("/signup", signupRateLimit', "signin", {
+        const res = await runHandler('app.post("/signin"', 'app.post("/signup", signupRateLimit', {
             identifierUser: "@ghost", password: "Whatever1",
         });
         assert.strictEqual(res.statusCode, 401);
@@ -216,13 +225,13 @@ function uniqueEmail() { return `t${now}@bayan.test`; }
     });
 
     await t("missing fields → 400 VALIDATION_ERROR", async () => {
-        const res = await runHandler('app.post("/signin"', 'app.post("/signup", signupRateLimit', "signin", { identifierUser: "x" });
+        const res = await runHandler('app.post("/signin"', 'app.post("/signup", signupRateLimit', { identifierUser: "x" });
         assert.strictEqual(res.statusCode, 400);
         assert.strictEqual(res.body.code, "VALIDATION_ERROR");
     });
 
     await t("signup missing email → 400 VALIDATION_ERROR", async () => {
-        const res = await runHandler('app.post("/signup"', 'app.post("/username/available"', "signup", {
+        const res = await runHandler('app.post("/signup"', 'app.post("/username/available"', {
             fullName: "No Email", username: "noemail", password: "SecretPass1",
         });
         assert.strictEqual(res.statusCode, 400);
@@ -230,14 +239,14 @@ function uniqueEmail() { return `t${now}@bayan.test`; }
     });
 
     await t("signup with weak password → 400 VALIDATION_ERROR", async () => {
-        const res = await runHandler('app.post("/signup"', 'app.post("/username/available"', "signup", {
+        const res = await runHandler('app.post("/signup"', 'app.post("/username/available"', {
             fullName: "Weak", username: "weakpw", email: `w${now}@bayan.test`, password: "short",
         });
         assert.strictEqual(res.statusCode, 400);
     });
 
     await t("database permission failure on email lookup → 503 SERVICE_UNAVAILABLE (never 500/200)", async () => {
-        const res = await runHandler('app.post("/signup"', 'app.post("/username/available"', "signup", {
+        const res = await runHandler('app.post("/signup"', 'app.post("/username/available"', {
             fullName: "DbFail", username: "dbfail", email: `d${now}@bayan.test`, password: "SecretPass1",
         }, {
             sign: { ...daoMock, findbyEmail: () => { const e = new Error("Permission denied"); e.code = "PERMISSION_DENIED"; throw e; } },
@@ -262,13 +271,14 @@ function uniqueEmail() { return `t${now}@bayan.test`; }
             if (t_ === "expired-token") { const e = new Error("expired"); e.code = "INVALID_ID_TOKEN"; throw e; }
             if (t_ === "aud-mismatch") { const e = new Error("AUDIENCE_MISMATCH"); e.code = "INVALID_ID_TOKEN"; throw e; }
             if (t_ === "no-email") return { uid: GOOGLE_UID, email: null };
+            if (t_ === "missing-email-claim") { const e = new Error("MISSING_CLAIMS"); e.code = "INVALID_ID_TOKEN"; throw e; }
             if (t_ === "unavailable") { const e = new Error("FIREBASE_ADMIN_INIT_FAILED"); e.code = "FIREBASE_ADMIN_INIT_FAILED"; throw e; }
             return verifiedClaims;
         },
     };
 
     await t("first-time Google user → 404 GOOGLE_NOT_REGISTERED (no account auto-created)", async () => {
-        const res = await runHandler('app.post("/authGoogle"', 'app.post("/auth"', "authGoogle", { idToken: "valid-token" }, googleOver);
+        const res = await runHandler('app.post("/authGoogle"', 'app.post("/auth"', { idToken: "valid-token" }, googleOver);
         assert.strictEqual(res.statusCode, 404);
         assert.strictEqual(res.body.code, "GOOGLE_NOT_REGISTERED");
     });
@@ -276,7 +286,7 @@ function uniqueEmail() { return `t${now}@bayan.test`; }
     await t("returning Google user → 200 + accessToken + userData", async () => {
         // simulate the existing account the signup flow would have created for this Google uid
         putUser({ Id_user: "g1", F_user: "Google", S_user: "@googleuser", email: GOOGLE_EMAIL, uid: GOOGLE_UID, psw: await bcrypt.hash("irrelevant", 1) });
-        const res = await runHandler('app.post("/authGoogle"', 'app.post("/auth"', "authGoogle", { idToken: "valid-token" }, googleOver);
+        const res = await runHandler('app.post("/authGoogle"', 'app.post("/auth"', { idToken: "valid-token" }, googleOver);
         assert.strictEqual(res.statusCode, 0); // 200
         assert.strictEqual(res.body.success, true);
         assert.ok(res.body.accessToken);
@@ -284,37 +294,37 @@ function uniqueEmail() { return `t${now}@bayan.test`; }
     });
 
     await t("invalid token → 401 INVALID_GOOGLE_TOKEN", async () => {
-        const res = await runHandler('app.post("/authGoogle"', 'app.post("/auth"', "authGoogle", { idToken: "expired-token" }, googleOver);
+        const res = await runHandler('app.post("/authGoogle"', 'app.post("/auth"', { idToken: "expired-token" }, googleOver);
         assert.strictEqual(res.statusCode, 401);
         assert.strictEqual(res.body.code, "INVALID_GOOGLE_TOKEN");
     });
 
     await t("invalid audience → 401 INVALID_GOOGLE_TOKEN", async () => {
-        const res = await runHandler('app.post("/authGoogle"', 'app.post("/auth"', "authGoogle", { idToken: "aud-mismatch" }, googleOver);
+        const res = await runHandler('app.post("/authGoogle"', 'app.post("/auth"', { idToken: "aud-mismatch" }, googleOver);
         assert.strictEqual(res.statusCode, 401);
         assert.strictEqual(res.body.code, "INVALID_GOOGLE_TOKEN");
     });
 
     await t("missing email in verified claims → 401 (never matched on uid alone)", async () => {
-        const res = await runHandler('app.post("/authGoogle"', 'app.post("/auth"', "authGoogle", { idToken: "no-email" }, googleOver);
+        const res = await runHandler('app.post("/authGoogle"', 'app.post("/auth"', { idToken: "missing-email-claim" }, googleOver);
         assert.strictEqual(res.statusCode, 401);
         assert.strictEqual(res.body.code, "INVALID_GOOGLE_TOKEN");
     });
 
     await t("admin SDK unconfigured → 503 GOOGLE_AUTH_UNAVAILABLE (fail closed)", async () => {
-        const res = await runHandler('app.post("/authGoogle"', 'app.post("/auth"', "authGoogle", { idToken: "unavailable" }, googleOver);
+        const res = await runHandler('app.post("/authGoogle"', 'app.post("/auth"', { idToken: "unavailable" }, googleOver);
         assert.strictEqual(res.statusCode, 503);
         assert.strictEqual(res.body.code, "GOOGLE_AUTH_UNAVAILABLE");
     });
 
     await t("missing idToken → 400 VALIDATION_ERROR", async () => {
-        const res = await runHandler('app.post("/authGoogle"', 'app.post("/auth"', "authGoogle", {}, googleOver);
+        const res = await runHandler('app.post("/authGoogle"', 'app.post("/auth"', {}, googleOver);
         assert.strictEqual(res.statusCode, 400);
     });
 
     await t("Google uid/email in req.body are IGNORED (only verified claims used)", async () => {
         // attacker sends their own email/uid but a token that verifies to another identity
-        const res = await runHandler('app.post("/authGoogle"', 'app.post("/auth"', "authGoogle", {
+        const res = await runHandler('app.post("/authGoogle"', 'app.post("/auth"', {
             idToken: "valid-token", email: "attacker@bayan.test", uid: "attacker-uid",
         }, googleOver);
         // verified claims still map to the REAL google account → its own account
@@ -323,7 +333,7 @@ function uniqueEmail() { return `t${now}@bayan.test`; }
     });
 
     await t("database permission failure during Google lookup → 503 SERVICE_UNAVAILABLE", async () => {
-        const res = await runHandler('app.post("/authGoogle"', 'app.post("/auth"', "authGoogle", { idToken: "valid-token" }, {
+        const res = await runHandler('app.post("/authGoogle"', 'app.post("/auth"', { idToken: "valid-token" }, {
             ...googleOver,
             sign: { ...daoMock, findUserByEmailAndUid: () => { const e = new Error("Permission denied"); e.code = "PERMISSION_DENIED"; throw e; } },
         });
@@ -333,7 +343,7 @@ function uniqueEmail() { return `t${now}@bayan.test`; }
 
     await t("duplicate prevention: same email via different methods → signup returns SAME account, no duplicate row", async () => {
         const before = users.size;
-        const res = await runHandler('app.post("/signup"', 'app.post("/username/available"', "signup", {
+        const res = await runHandler('app.post("/signup"', 'app.post("/username/available"', {
             fullName: "Google User", username: "googleuser", email: GOOGLE_EMAIL, uid: GOOGLE_UID, password: "SecretPass1",
         });
         // account already exists with the SAME uid → idempotent success, no new row

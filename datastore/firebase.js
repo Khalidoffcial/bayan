@@ -47,25 +47,19 @@ function buildAdminDatabase() {
         return null;
     }
     try {
-        const admin = require("firebase-admin");
-        const credential = process.env.FIREBASE_SERVICE_ACCOUNT_JSON
-            ? admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON))
-            : admin.credential.applicationDefault();
-        const adminApp = admin.initializeApp(
-            {
-                credential,
-                databaseURL: process.env.FIREBASE_DATABASE_URL || FIREBASE_DATABASE_URL,
-                projectId: FIREBASE_PROJECT_ID,
-            },
-            "bayan-admin-db"
-        );
+        const { getAdminDatabase } = require("../admin/firebaseAdmin");
+        const adminRdbInstance = getAdminDatabase({
+            projectId: FIREBASE_PROJECT_ID,
+            databaseURL: process.env.FIREBASE_DATABASE_URL || FIREBASE_DATABASE_URL,
+        });
         console.log("[firebase] user DB via ADMIN SDK (rules bypassed as trusted backend)");
-        return admin.database(adminApp);
+        return adminRdbInstance;
     } catch (err) {
-        // A malformed credential must NOT take the server down; the client-SDK
-        // fallback preserves the previous (degraded) behavior and auth routes
-        // already map access failures to clean 503s.
-        console.error("[firebase] ADMIN SDK init failed, falling back to client SDK:", err.message);
+        // Loud, sanitized: the operator must see WHY the admin channel is off,
+        // otherwise every auth call silently degrades to PERMISSION_DENIED.
+        // The client-SDK fallback keeps the process alive (local dev/tests),
+        // and auth routes already map access failures to clean 503s.
+        console.error("[firebase] ADMIN SDK unavailable -> user DB on CLIENT SDK (anonymous):", err.code || "", err.message);
         return null;
     }
 }

@@ -855,6 +855,15 @@ app.post("/signin", loginRateLimit, async(req, res) => {
             console.warn("Signin degraded (datastore access error):", err.code || err.message);
             return res.status(503).json({ success: false, code: "SERVICE_UNAVAILABLE", message: "Temporary server issue, please try again" });
         }
+        // INCIDENT FIX: wrong password / unknown user are NOT server errors.
+        // login_user throws "There seems to be a registration error" for bad
+        // credentials (signin_signupDao_firebase.js:47-49,58-61); that must be
+        // 401 INVALID_CREDENTIALS, never 500, and must not leak whether the
+        // email exists.
+        const msg = String(err && err.message || "");
+        if (err && err.code === "INVALID_CREDENTIALS" || /registration error|invalid password|user not found/i.test(msg)) {
+            return res.status(401).json({ success: false, code: "INVALID_CREDENTIALS", message: "Invalid credentials" });
+        }
         console.error("Signin error:", err.message);
         res.status(500).json({ success: false, code: "INTERNAL", message: "Internal server error" });
     }

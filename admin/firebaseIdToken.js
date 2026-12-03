@@ -27,24 +27,19 @@ function getProjectId() {
 function initFirebaseAdmin() {
     if (cachedAuth) return cachedAuth;
     if (initError) throw initError;
-    const admin = require("firebase-admin");
     const projectId = getProjectId();
-    let credential;
     try {
-        if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
-            const svc = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
-            credential = admin.credential.cert(svc);
-        } else {
-            // Works when GOOGLE_APPLICATION_CREDENTIALS / platform ADC is present.
-            credential = admin.credential.applicationDefault();
-        }
+        // Single shared Admin app (v14-compatible credential helpers live in
+        // admin/firebaseAdmin.js — admin.credential.* no longer exists).
+        const { getAdminAuth } = require("./firebaseAdmin");
+        cachedAuth = getAdminAuth({ projectId });
+        return cachedAuth;
     } catch (e) {
-        initError = Object.assign(new Error("FIREBASE_ADMIN_INIT_FAILED: bad service-account JSON: " + e.message), { code: "FIREBASE_ADMIN_INIT_FAILED" });
+        initError = e && e.code === "FIREBASE_ADMIN_INIT_FAILED"
+            ? e
+            : Object.assign(new Error("FIREBASE_ADMIN_INIT_FAILED: " + (e && e.message)), { code: "FIREBASE_ADMIN_INIT_FAILED" });
         throw initError;
     }
-    const app = admin.initializeApp({ credential, projectId }, "bayan-admin-verify");
-    cachedAuth = admin.auth(app);
-    return cachedAuth;
 }
 
 /** Returns decoded claims or throws with a stable error code. */
