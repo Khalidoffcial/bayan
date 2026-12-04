@@ -1,6 +1,7 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import useAuthForm from "../hooks/useAuthForm";
+import { useUsernameAvailability } from "../hooks/useUsernameAvailability";
 import GoogleAuthButton from "./GoogleAuthButton";
 import AuthShell from "./AuthShell";
 import { useTranslation } from "../../../i18n/useTranslation";
@@ -26,6 +27,14 @@ export const SignupForm = () => {
     handleSignup,
     handleGoogleAuth,
   } = useAuthForm("signup");
+
+  // Live availability (debounced, stale-safe). The server remains the
+  // authority — this only guides the user before submit.
+  const usernameStatus = useUsernameAvailability(username);
+  const blockedByUsername =
+    usernameStatus === "checking" ||
+    usernameStatus === "taken" ||
+    usernameStatus === "invalid";
 
   return (
     <AuthShell titleKey="auth.signup.title" subtitleKey="auth.signup.subtitle">
@@ -59,9 +68,25 @@ export const SignupForm = () => {
           type="text"
           placeholder={t("auth.usernamePlaceholder")}
           autoComplete="username"
+          aria-describedby="signup-username-status"
+          aria-invalid={usernameStatus === "taken" || usernameStatus === "invalid"}
           value={username}
           onChange={(e) => setUsername(e.target.value)}
         />
+        {/* Live status — polite announcements so screen readers don't
+            interrupt typing. Renders nothing for an empty field. */}
+        <span
+          id="signup-username-status"
+          className={`auth-field__status auth-field__status--${usernameStatus}`}
+          role="status"
+          aria-live="polite"
+        >
+          {usernameStatus === "checking" && t("auth.usernameChecking")}
+          {usernameStatus === "available" && t("auth.usernameAvailable")}
+          {usernameStatus === "taken" && t("auth.usernameTaken")}
+          {usernameStatus === "invalid" && t("auth.usernameInvalid")}
+          {usernameStatus === "error" && t("auth.usernameCheckError")}
+        </span>
       </div>
 
       <div className={`auth-field ${showPasswordError ? "auth-field--error" : ""}`}>
@@ -111,7 +136,7 @@ export const SignupForm = () => {
         <label htmlFor="remember-me-signup">{t("auth.rememberMe")}</label>
       </div>
 
-      <button type="button" className="auth-submit" onClick={handleSignup} disabled={loading}>
+      <button type="button" className="auth-submit" onClick={handleSignup} disabled={loading || blockedByUsername}>
         {loading && <span className="auth-submit__spinner" aria-hidden="true" />}
         <span>{loading ? t("auth.signingUp") : t("auth.signupCta")}</span>
       </button>

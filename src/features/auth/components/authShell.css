@@ -177,6 +177,30 @@
   line-height: 1.4;
 }
 
+/* Live username availability — color carries meaning, text carries it too for
+   users who can't perceive color (WCAG 1.4.1). */
+.auth-field__status {
+  display: block;
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+  min-height: 0;
+}
+.auth-field__status:empty {
+  display: none;
+}
+.auth-field__status--checking,
+.auth-field__status--error {
+  color: var(--text-muted, #6B7280);
+}
+.auth-field__status--available {
+  color: var(--success, #1F9D6B);
+}
+.auth-field__status--taken,
+.auth-field__status--invalid {
+  color: var(--danger, #E24B4A);
+}
+
 /* رسالة الخطأ العامة */
 .auth-alert {
   display: flex;
