@@ -1004,20 +1004,61 @@ app.post("/signup", signupRateLimit, async(req, res) => {
 // Username availability — INFORMATIONAL ONLY (pre-flight UX hint for the
 // signup form). Uniqueness is enforced atomically inside POST /signup; this
 // endpoint can never be the guarantee (TOCTOU).
-app.post("/username/available", async(req, res) => {
-    try {
-        const norm = usernameService.normalizeUsername((req.body || {}).username || "");
-        if (!norm.ok) {
-            return res.status(400).json({ success: false, code: "VALIDATION_ERROR", message: norm.error, available: false });
-        }
-        const available = await usernameService.isUsernameAvailable(norm.key);
-        res.json({ success: true, username: norm.key, available });
-    } catch (err) {
-        console.error("username/available error:", err.message);
-        // Informational endpoint: failures must not block the signup form.
-        res.json({ success: false, available: null, message: "Availability check unavailable" });
-    }
+//
+// Two shapes are supported:
+//   GET  /username/availability?username=...  → { valid, available }  (new)
+//   POST /username/available   { username }   → legacy shape (kept for compat)
+//
+// Both share ONE implementation so normalization can never diverge. A
+// datastore failure is a 503 SERVICE_UNAVAILABLE — never "available".
+app.get("/username/availability", async(req, res) => {
+    await handleUsernameAvailability((req.query || {}).username, res);
 });
+
+app.post("/username/available", async(req, res) => {
+    await handleUsernameAvailability((req.body || {}).username, res);
+});
+
+async function handleUsernameAvailability(rawUsername, res) {
+    // Normalization is the SAME function used by POST /signup (single source
+    // of truth): trim → NFKC → strip harakat/tatweel → lowercase → no spaces
+    // → charset [a-z0-9._\u0621-\u064A] → length 3-30. Dots are allowed.
+    const norm = usernameService.normalizeUsername(
+        typeof rawUsername === "string" ? rawUsername : ""
+    );
+    if (!norm.ok) {
+        return res.status(400).json({
+            valid: false,
+            available: null,
+            code: "INVALID_USERNAME",
+            message: norm.error,
+            // legacy field kept so the old client contract still works
+            success: false,
+        });
+    }
+    try {
+        const available = await usernameService.isUsernameAvailable(norm.key);
+        return res.json({
+            valid: true,
+            available,
+            username: norm.key,
+            // legacy aliases (old signup form read `success`/`available`)
+            success: true,
+        });
+    } catch (err) {
+        // A datastore failure must NEVER be reported as available — that would
+        // let a taken name look free and produce a confusing signup failure.
+        const status = isDbAccessError(err) ? 503 : 500;
+        console.error("username availability error:", err.code || err.message);
+        return res.status(status).json({
+            valid: true,
+            available: null,
+            code: status === 503 ? "SERVICE_UNAVAILABLE" : "INTERNAL",
+            message: "Availability check unavailable",
+            success: false,
+        });
+    }
+}
 
 // Google login — verified Firebase ID token only; uid/email from verified claims.
 app.post("/authGoogle", loginRateLimit, async(req, res) => {

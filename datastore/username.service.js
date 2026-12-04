@@ -73,10 +73,22 @@ function displayUsername(key) {
 /**
  * INFORMATIONAL availability check. NOT the uniqueness guarantee —
  * the registration transaction enforces it atomically.
+ *
+ * A key claimed by a uid whose profile row does NOT exist is a stale
+ * reservation (an abandoned signup that failed between reserve and write).
+ * Reporting it as "taken" would permanently block a name nobody owns, so the
+ * reservation's owner is verified only when the claim is present. This never
+ * reveals the owner: the boolean is all the caller ever sees.
  */
 async function isUsernameAvailable(normalizedKey) {
     const snap = await get(ref(db, `${USERNAME_INDEX_ROOT}/${normalizedKey}`));
-    return !snap.exists();
+    if (!snap.exists()) return true;
+    const claim = snap.val();
+    const ownerUid = claim && typeof claim === "object" ? claim.uid : null;
+    if (!ownerUid) return false; // legacy/foreign value → treat as taken
+    // Does the claimed owner still have a profile?
+    const profile = await get(ref(db, `user_data/Profile/${ownerUid}`));
+    return !profile.exists();
 }
 
 /**
