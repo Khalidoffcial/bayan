@@ -46,12 +46,17 @@ function loadSaveInterests() {
 function makeSocket({ connected = true, reply = { status: "ok" }, delayMs = 5 } = {}) {
     const listeners = new Map();
     const emitted = [];
-    return {
+    const sock = {
         connected,
         emitted,
+        __connectHandlers: [],
         listenerCount: (ev) => (listeners.get(ev) || []).length,
-        on(ev, fn) { const l = listeners.get(ev) || []; l.push(fn); listeners.set(ev, l); },
+        on(ev, fn) {
+            if (ev === "connect") sock.__connectHandlers.push(fn);
+            const l = listeners.get(ev) || []; l.push(fn); listeners.set(ev, l);
+        },
         off(ev, fn) {
+            if (ev === "connect") sock.__connectHandlers = sock.__connectHandlers.filter((f) => f !== fn);
             const l = (listeners.get(ev) || []).filter((f) => f !== fn);
             listeners.set(ev, l);
         },
@@ -64,6 +69,7 @@ function makeSocket({ connected = true, reply = { status: "ok" }, delayMs = 5 } 
             }
         },
     };
+    return sock;
 }
 
 (async () => {
@@ -97,10 +103,28 @@ function makeSocket({ connected = true, reply = { status: "ok" }, delayMs = 5 } 
         assert.strictEqual(socket.listenerCount("result"), 0, "must clean up on failure too");
     });
 
-    await t("disconnected socket → rejects immediately with SOCKET_NOT_CONNECTED", async () => {
+    await t("disconnected socket → waits, then rejects SOCKET_NOT_CONNECTED", async () => {
         const socket = makeSocket({ connected: false });
-        await assert.rejects(() => saveInterests(socket, { articles: ["X"], novels: [] }), /SOCKET_NOT_CONNECTED/);
+        await assert.rejects(
+            () => saveInterests(socket, { articles: ["X"], novels: [] }, { connectWaitMs: 40 }),
+            /SOCKET_NOT_CONNECTED/
+        );
         assert.strictEqual(socket.emitted.length, 0, "must not emit on a dead socket");
+    });
+
+    await t("socket that connects shortly after the click still saves (no instant failure)", async () => {
+        const socket = makeSocket({ connected: false });
+        setTimeout(() => {
+            socket.connected = true;
+            for (const fn of (socket.__connectHandlers || [])) fn();
+        }, 20);
+        const r = await saveInterests(socket, { articles: ["A"] }, { connectWaitMs: 2000 });
+        assert.strictEqual(r.status, "ok");
+    });
+
+    await t("server \"Authentication required\" ack rejects with that message (modal shows the auth hint)", async () => {
+        const socket = makeSocket({ reply: { status: "error", message: "Authentication required" } });
+        await assert.rejects(() => saveInterests(socket, { articles: ["X"] }), /Authentication required/);
     });
 
     await t("no ack within the timeout → rejects TIMEOUT (never hangs forever)", async () => {
@@ -144,6 +168,18 @@ function makeSocket({ connected = true, reply = { status: "ok" }, delayMs = 5 } 
         const i = serverSrc.indexOf("function sanitizeInterests");
         const block = serverSrc.slice(i, i + 700);
         assert.ok(block.includes('return out.articles || out.novels ? out : null'));
+    });
+
+    await t("the socket handshake carries the session token (root cause of 'Authentication required')", () => {
+        const socketSrc = fs.readFileSync(path.join(FE, "hooks", "useSocket.js"), "utf8");
+        assert.ok(/auth:\s*\(cb\)\s*=>/.test(socketSrc), "io() must pass an auth callback");
+        assert.ok(socketSrc.includes("cb(token ? { token } : {})"), "the token must be sent in the handshake");
+        assert.ok(socketSrc.includes("cookie('get')"), "token source must be the shared session resolver");
+    });
+    await t("a token change triggers a re-handshake (login/logout mid-session)", () => {
+        const socketSrc = fs.readFileSync(path.join(FE, "hooks", "useSocket.js"), "utf8");
+        assert.ok(socketSrc.includes("syncToken"), "token sync helper missing");
+        assert.ok(socketSrc.includes("disconnect().connect()"), "must re-handshake on token change");
     });
 
     console.log("\nModal wiring:");
