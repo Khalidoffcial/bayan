@@ -99,29 +99,53 @@ export function useInterests() {
  * callback, so the answer arrives as a `result` EVENT. Leaving the previous
  * listener attached would make later saves resolve against a stale ack.
  */
-export function saveInterests(socket, payload, { timeoutMs = 12000 } = {}) {
+export function saveInterests(socket, payload, { timeoutMs = 12000, connectWaitMs = 4000 } = {}) {
   return new Promise((resolve, reject) => {
-    if (!socket || !socket.connected) {
+    if (!socket) {
       reject(new Error("SOCKET_NOT_CONNECTED"));
       return;
     }
+
     let settled = false;
+    let timer = null;
+    let connectTimer = null;
+
     const finish = (fn, value) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(connectTimer);
       socket.off("result", onAck);
+      socket.off("connect", onConnect);
       fn(value);
     };
     const onAck = (v) => {
       if (v && v.status === "ok") finish(resolve, v);
       else finish(reject, new Error((v && v.message) || "SAVE_FAILED"));
     };
-    const timer = setTimeout(() => finish(reject, new Error("TIMEOUT")), timeoutMs);
+    const onConnect = () => send();
 
-    socket.off("result", onAck); // never leave a previous attempt's listener
-    socket.on("result", onAck);
-    socket.emit("setInterests", undefined, payload);
+    const send = () => {
+      socket.off("connect", onConnect);
+      // Subscribe BEFORE emitting: the server answers with a `result` EVENT
+      // (setInterests takes no ack callback), so emitting first loses the reply.
+      socket.off("result", onAck);
+      socket.on("result", onAck);
+      // The identity comes from the verified handshake; the positional id is
+      // kept only for wire compatibility and is ignored by the server.
+      socket.emit("setInterests", undefined, payload);
+      timer = setTimeout(() => finish(reject, new Error("TIMEOUT")), timeoutMs);
+    };
+
+    if (socket.connected) {
+      send();
+      return;
+    }
+
+    // Not connected yet (cold load / reconnect): wait briefly instead of
+    // failing instantly — the socket usually comes up within a second.
+    socket.on("connect", onConnect);
+    connectTimer = setTimeout(() => finish(reject, new Error("SOCKET_NOT_CONNECTED")), connectWaitMs);
   });
 }
 

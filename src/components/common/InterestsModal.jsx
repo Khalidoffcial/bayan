@@ -112,7 +112,9 @@ export default function InterestsPopup({ open, onClose }) {
     } catch (err) {
       // Preserve selections, keep the modal open, allow retry.
       const code = err && err.message;
-      setError(code === "SOCKET_NOT_CONNECTED" ? t("interests.errOffline") : t("interests.errSave"));
+      if (code === "SOCKET_NOT_CONNECTED") setError(t("interests.errOffline"));
+      else if (code === "Authentication required" || code === "AUTH_REQUIRED") setError(t("interests.errAuth"));
+      else setError(t("interests.errSave"));
       console.error("setInterests failed:", code);
     } finally {
       submittingRef.current = false;

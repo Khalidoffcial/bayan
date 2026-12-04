@@ -972,6 +972,7 @@ const en = {
   "interests.saved": "Your interests were saved.",
   "interests.errSave": "Couldn't save your interests. Please try again.",
   "interests.errOffline": "You're offline. Reconnect and try again.",
+  "interests.errAuth": "Your session has expired. Please sign in again.",
   "article.like": "Like article",
   "article.comment": "Comment on article",
   "article.share": "Share article",

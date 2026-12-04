@@ -962,6 +962,7 @@ const ar = {
   "interests.saved": "تم حفظ اهتماماتك.",
   "interests.errSave": "تعذر حفظ اهتماماتك. حاول مرة أخرى.",
   "interests.errOffline": "أنت غير متصل. أعد الاتصال ثم حاول مرة أخرى.",
+  "interests.errAuth": "انتهت جلستك. يرجى تسجيل الدخول مرة أخرى.",
   "article.like": "أعجبني المقال",
   "article.comment": "علّق على المقال",
   "article.share": "شارك المقال",
